@@ -61,3 +61,5 @@ student_data_chunked.jsonl
 # Local AI instructions and session documentation
 /AGENTS.md
 /.ai/
+
+/import_preview/

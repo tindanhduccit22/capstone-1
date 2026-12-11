@@ -53,7 +53,7 @@ def extract_data(output_file="student_data_raw.jsonl"):
             major = row.major_name if row.major_name else "chưa xác định"
 
             projects = (
-                [item.strip() for item in row.projects.split(",")]
+                [item.strip() for item in row.projects.split("|")]
                 if row.projects
                 else []
             )
@@ -70,7 +70,7 @@ def extract_data(output_file="student_data_raw.jsonl"):
             context_text = (
                 f"Giảng viên {row.lecturer_name} thuộc chuyên ngành {major}. "
                 f"Lĩnh vực nghiên cứu: {research}. "
-                f"Email liên hệ: {email}, Số điện thoại: {phone}."
+                f"Email liên hệ: {email}, Số điện thoại: {phone}. "
                 f"Phụ trách các đồ án: {projects_text}. "
             )
 

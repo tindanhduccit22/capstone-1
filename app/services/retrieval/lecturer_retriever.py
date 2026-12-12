@@ -11,8 +11,9 @@ def build_search_filter(
     lecturer_id: int | None = None,
     email: str | None = None,
     phone_number: str | None = None,
-) -> models.Filter | None:
+) -> models.Filter:
     conditions = []
+
 
     # Each chunk stores the lecturer ID as parent_doc_id and the phone number as phone.
     if lecturer_id is not None:
@@ -70,14 +71,25 @@ def build_search_filter(
                 match=models.MatchAny(any=research_areas),
             )
         )
-    return models.Filter(must=conditions) if conditions else None
+    return models.Filter(
+        must=conditions or None,
+        must_not=[
+            models.FieldCondition(
+                key="doc_type",
+                match=models.MatchValue(value="course"),
+            )
+        ],
+    )
 
 
 def list_lecturers(
     major: str | None = None, research_areas: list[str] | None = None
 ) -> list[dict]:
     """Return matching lecturers without duplicates, most matched areas first."""
-    search_filter = build_search_filter(major=major, research_areas=research_areas)
+    search_filter = build_search_filter(
+        major=major,
+        research_areas=research_areas,
+    )
     requested_areas = research_areas or []
     lecturers = {}
     offset = None
@@ -322,7 +334,18 @@ def find_contact_owner_names(email, phone):
             )
         )
 
-    search_filter = models.Filter(must=conditions)
+    if not conditions:
+        return []
+
+    search_filter = models.Filter(
+        must=conditions,
+        must_not=[
+            models.FieldCondition(
+                key="doc_type",
+                match=models.MatchValue(value="course"),
+            )
+        ],
+    )
 
     points, _ = qdrant.scroll(
         collection_name=COLLECTION_NAME,

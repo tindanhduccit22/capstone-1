@@ -53,10 +53,12 @@ venv/
 
 .env
 .env.*
+.venv/
 !.env.example
 student_data_raw.jsonl
 student_data_chunked.jsonl
-.venv/
+course_data_raw.jsonl
+course_data_chunked.jsonl
 
 # Local AI instructions and session documentation
 /AGENTS.md

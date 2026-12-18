@@ -1,7 +1,29 @@
+import os
 import unicodedata
 from qdrant_client import models
 
-from app.services.common import (COLLECTION_NAME, DEFAULT_TOP_K, EMBEDDING_MODEL, logger, normalize_lecturer_name, openai_client, qdrant)
+from app.services.common import (
+    COLLECTION_NAME,
+    DEFAULT_TOP_K,
+    EMBEDDING_MODEL,
+    logger,
+    normalize_lecturer_name,
+    openai_client,
+    qdrant,
+)
+from app.services.infrastructure import mysql_client
+
+
+def _normalize_research_areas(raw_areas) -> list[str]:
+    """
+    Chuẩn hóa trường research_areas trong payload về danh sách chuỗi sạch.
+    Tránh lỗi so khớp chuỗi con (substring) nếu payload lưu dạng chuỗi ngăn bởi dấu phẩy.
+    """
+    if isinstance(raw_areas, str):
+        return [area.strip() for area in raw_areas.split(",") if area.strip()]
+    if isinstance(raw_areas, list):
+        return [str(area).strip() for area in raw_areas if str(area).strip()]
+    return []
 
 def build_search_filter(
     lecturer_name: str | None = None,
@@ -105,23 +127,43 @@ def list_lecturers(
             with_vectors=False,
         )
 
-        # Each lecturer may have several chunks, so parent_doc_id removes duplicates.
+        # Mỗi giảng viên có thể có nhiều chunk -> gộp theo parent_doc_id (không ghi đè mất dữ liệu).
         for point in points:
             payload = point.payload or {}
+
+            # Lớp phòng vệ thứ 2: tuyệt đối không để Course point lọt vào kết quả Lecturer.
+            if payload.get("doc_type") == "course":
+                continue
+
             lecturer_name = payload.get("lecturer_name")
 
-            # Skip incomplete points so an unfiltered scan cannot break sorting.
+            # Bỏ qua các điểm thiếu tên giảng viên để không làm lỗi bước sắp xếp.
             if not lecturer_name:
                 continue
 
-            lecturer_areas = payload.get("research_areas") or []
-            lecturers[payload.get("parent_doc_id")] = {
-                "name": lecturer_name,
-                "major": payload.get("major"),
-                "matched_areas": [
-                    area for area in requested_areas if area in lecturer_areas
-                ],
-            }
+            lecturer_areas = _normalize_research_areas(payload.get("research_areas"))
+            chunk_matched = [
+                area for area in requested_areas if area in lecturer_areas
+            ]
+
+            # Dùng parent_doc_id làm khóa; nếu thiếu parent_doc_id thì fallback sang tên giảng viên.
+            parent_doc_id = payload.get("parent_doc_id")
+            doc_key = parent_doc_id if parent_doc_id is not None else lecturer_name
+
+            if doc_key not in lecturers:
+                lecturers[doc_key] = {
+                    "name": lecturer_name,
+                    "major": payload.get("major"),
+                    "matched_areas": list(chunk_matched),
+                }
+            else:
+                # Gộp thêm các lĩnh vực khớp từ chunk khác mà không bị trùng hoặc ghi đè mất.
+                existing = lecturers[doc_key]
+                if not existing.get("major") and payload.get("major"):
+                    existing["major"] = payload.get("major")
+                for area in chunk_matched:
+                    if area not in existing["matched_areas"]:
+                        existing["matched_areas"].append(area)
 
         # A next offset of None means there are no more pages.
         if offset is None:
@@ -240,6 +282,11 @@ def retrieve_context(
 
         for point in search_results.points:
             payload = point.payload or {}
+
+            # Phòng vệ: không bao giờ đưa dữ liệu Course vào ngữ cảnh Giảng viên.
+            if payload.get("doc_type") == "course":
+                continue
+
             logger.info(
                 "Hit: %s | score=%.3f", payload.get("lecturer_name"), point.score
             )
@@ -282,26 +329,32 @@ def get_all_lecturer_information(major):
         for point in points:
             data = point.payload or {}
 
+            # Phòng vệ: loại bỏ hoàn toàn các điểm Course nếu có.
+            if data.get("doc_type") == "course":
+                continue
+
             lecturer_id = data.get("parent_doc_id")
             name = data.get("lecturer_name")
 
             if not name:
                 continue
 
-            if lecturer_id not in lecturers:
-                lecturers[lecturer_id] = {
+            doc_key = lecturer_id if lecturer_id is not None else name
+
+            if doc_key not in lecturers:
+                lecturers[doc_key] = {
                     "name": name,
                     "email": data.get("email"),
                     "phone": data.get("phone"),
                     "major": data.get("major"),
-                    "research_areas": data.get("research_areas", []),
+                    "research_areas": _normalize_research_areas(data.get("research_areas")),
                     "content": []
                 }
 
             content = data.get("content")
 
-            if content and content not in lecturers[lecturer_id]["content"]:
-                lecturers[lecturer_id]["content"].append(content)
+            if content and content not in lecturers[doc_key]["content"]:
+                lecturers[doc_key]["content"].append(content)
 
         if offset is None:
             break
@@ -315,7 +368,46 @@ def get_all_lecturer_information(major):
 
 
 
+def get_lecturer_contact_from_mysql(lecturer_name: str) -> dict | None:
+    """
+    Tra cứu email và số điện thoại giảng viên trực tiếp từ MySQL (nếu đã cấu hình DATABASE_URL).
+    Trả về None nếu không tìm thấy hoặc môi trường chưa kết nối được MySQL.
+    """
+    if not (os.getenv("DATABASE_URL") or "").strip():
+        return None
+
+    try:
+        return mysql_client.get_lecturer_contact_by_name(lecturer_name)
+    except Exception:
+        logger.warning(
+            "Không đọc được liên hệ giảng viên '%s' từ MySQL; sẽ dùng dữ liệu Qdrant dự phòng.",
+            lecturer_name,
+        )
+        return None
+
+
 def find_contact_owner_names(email, phone):
+    """
+    Tìm chủ sở hữu email / số điện thoại giảng viên.
+    Ưu tiên tra cứu trực tiếp từ MySQL (dữ liệu có cấu trúc); nếu MySQL chưa sẵn sàng
+    thì tự động fallback sang Qdrant (giữ bộ lọc tương thích ngược must_not doc_type='course').
+    """
+    if not email and not phone:
+        return []
+
+    # Bước 1: Ưu tiên tra trực tiếp từ bảng Lecturer trong MySQL
+    if (os.getenv("DATABASE_URL") or "").strip():
+        try:
+            return mysql_client.find_lecturer_names_by_contact(
+                email=email or "",
+                phone_number=phone or "",
+            )
+        except Exception:
+            logger.warning(
+                "Tra cứu chủ sở hữu liên hệ từ MySQL thất bại; chuyển sang Qdrant dự phòng."
+            )
+
+    # Bước 2: Dự phòng tra từ Qdrant (giữ bộ lọc loại trừ Course)
     conditions = []
 
     if email:
@@ -358,7 +450,9 @@ def find_contact_owner_names(email, phone):
     names = sorted({
         point.payload["lecturer_name"]
         for point in points
-        if point.payload and point.payload.get("lecturer_name")
+        if point.payload
+        and point.payload.get("doc_type") != "course"
+        and point.payload.get("lecturer_name")
     })
 
     return names

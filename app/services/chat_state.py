@@ -10,10 +10,71 @@ PENDING_SELECTIONS = {}
 ACTIVE_LECTURERS = {}
 
 
+# Lưu mã môn học gần nhất đang hỏi theo từng session_id (tách riêng với ACTIVE_LECTURERS)
+ACTIVE_COURSES = {}
+
+
 SELECTION_LOCK = Lock()
 
 
 SELECTION_TIMEOUT = 600  # 10 phút
+
+
+def remember_active_course(session_id: str | None, course_code: str | None) -> None:
+    """Ghi nhớ mã môn học đang trao đổi trong phiên chat (có TTL 10 phút tránh ngữ cảnh cũ)."""
+    if not session_id or not course_code:
+        return
+
+    with SELECTION_LOCK:
+        now = monotonic()
+
+        # Dọn các phiên đã hết hạn để tránh phình bộ nhớ
+        for key, value in list(ACTIVE_COURSES.items()):
+            if value["expires_at"] <= now:
+                del ACTIVE_COURSES[key]
+
+        if len(ACTIVE_COURSES) >= 500:
+            oldest = min(
+                ACTIVE_COURSES,
+                key=lambda key: ACTIVE_COURSES[key]["expires_at"],
+            )
+            del ACTIVE_COURSES[oldest]
+
+        ACTIVE_COURSES[session_id] = {
+            "course_code": course_code,
+            "expires_at": now + SELECTION_TIMEOUT,
+        }
+
+
+def get_active_course(session_id: str | None) -> str | None:
+    """Lấy mã môn học gần nhất của phiên nếu còn trong thời gian hiệu lực."""
+    if not session_id:
+        return None
+
+    with SELECTION_LOCK:
+        active = ACTIVE_COURSES.get(session_id)
+        if not active:
+            return None
+
+        if active["expires_at"] <= monotonic():
+            ACTIVE_COURSES.pop(session_id, None)
+            return None
+
+        return active["course_code"]
+
+
+def clear_active_course(session_id: str | None) -> None:
+    """Xóa ngữ cảnh môn học của phiên."""
+    if session_id:
+        with SELECTION_LOCK:
+            ACTIVE_COURSES.pop(session_id, None)
+
+
+def clear_active_lecturer(session_id: str | None) -> None:
+    """Xóa ngữ cảnh giảng viên của phiên."""
+    if session_id:
+        with SELECTION_LOCK:
+            ACTIVE_LECTURERS.pop(session_id, None)
 
 
 def remember_active_lecturer(session_id, name):

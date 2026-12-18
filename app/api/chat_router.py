@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 
 from app.services.rag_service import generate_answer_stream, analyze_query
+from app.services.conversation.query_analyzer import analyze_query_offline
 from app.schemas.chat import ChatRequest
 
 logger = logging.getLogger(__name__)
@@ -27,12 +28,13 @@ def chat_with_bot(request: ChatRequest):
     Hỗ trợ lọc trước theo các trường mà người dùng hỏi.
     """
 
-    # A failed analysis only loses the filters, so the question can still be answered.
+    # Nếu gọi LLM phân tích câu hỏi gặp lỗi, dùng bộ quy tắc offline làm dự phòng
+    # để các câu hỏi mã môn / an toàn vẫn định tuyến được chính xác.
     try:
         filters = analyze_query(request.query)
     except Exception:
-        logger.warning("Query analysis failed; answering without filters.")
-        filters = {}
+        logger.warning("Query analysis failed; falling back to offline rule-based analyzer.")
+        filters = analyze_query_offline(request.query)
 
     logger.info("Phân tích câu hỏi, trích xuất được bộ lọc: %s", filters)
 

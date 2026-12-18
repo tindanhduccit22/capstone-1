@@ -1,7 +1,18 @@
 from app.services.common import CHAT_MODEL, openai_client, normalize_lecturer_name
-from app.services.retrieval.lecturer_retriever import get_lecturer_contact_points
-
-from app.services.retrieval.lecturer_retriever import (list_lecturers)
+from app.services.retrieval.lecturer_retriever import (
+    get_lecturer_contact_from_mysql,
+    get_lecturer_contact_points,
+    list_lecturers,
+)
+from app.services.generation.course_answer_generator import (
+    COURSE_SEMANTIC_PROMPT_EN,
+    COURSE_SEMANTIC_PROMPT_VI,
+    format_course_answer,
+    format_cross_module_answer,
+    format_out_of_scope_answer,
+    stream_course_answer,
+    stream_cross_module_answer,
+)
 
 ANSWER_PROMPT = """
 Bạn là trợ lý hỗ trợ cố vấn học tập.
@@ -216,7 +227,7 @@ def get_lecturer_contact_answer(
     lecturer_name: str,
     query: str,
 ) -> str | None:
-    """Get a lecturer's contact information directly from Qdrant."""
+    """Tra cứu email và số điện thoại của giảng viên (ưu tiên MySQL, dự phòng Qdrant)."""
 
     normalized_query = normalize_lecturer_name(query)
 
@@ -233,12 +244,18 @@ def get_lecturer_contact_answer(
     if not asks_email and not asks_phone:
         return None
 
-    points = get_lecturer_contact_points(lecturer_name)
+    # Ưu tiên tra cứu trực tiếp email/SĐT từ MySQL; dự phòng Qdrant nếu MySQL chưa sẵn sàng.
+    mysql_contact = get_lecturer_contact_from_mysql(lecturer_name)
+    if mysql_contact is not None:
+        payload = mysql_contact
+        citation = mysql_contact.get("citation")
+    else:
+        points = get_lecturer_contact_points(lecturer_name)
+        if not points:
+            return f"Không tìm thấy thông tin của giảng viên {lecturer_name}."
+        payload = points[0].payload or {}
+        citation = None
 
-    if not points:
-        return f"Không tìm thấy thông tin của giảng viên {lecturer_name}."
-
-    payload = points[0].payload or {}
     lines = [f"Thông tin liên hệ giảng viên {lecturer_name}:"]
 
     if asks_email:
@@ -254,5 +271,8 @@ def get_lecturer_contact_answer(
             lines.append(f"Số điện thoại: {phone}")
         else:
             lines.append("không tìm thấy thông tin số điện thoại, bạn có thể liên hệ qua email của giảng viên.")
+
+    if citation:
+        lines.append(f"\nNguồn dữ liệu: {citation}")
 
     return "\n".join(lines)

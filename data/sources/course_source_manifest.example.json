@@ -1,0 +1,28 @@
+{
+  "manifest_version": 1,
+  "source_documents": [
+    {
+      "source_document_id": "example-course-source-001",
+      "source_name": "Example CIT Curriculum Audit",
+      "source_type": "curriculum_audit_excel",
+      "source_url": null,
+      "cohorts": [
+        "K13"
+      ],
+      "majors": [
+        "Software Engineering",
+        "Data communications and Computer Networks"
+      ],
+      "verified_fields": [
+        "course_code",
+        "course_name",
+        "credits",
+        "ielts_requirement",
+        "curricula",
+        "group_name",
+        "is_elective",
+        "prerequisite_groups"
+      ]
+    }
+  ]
+}

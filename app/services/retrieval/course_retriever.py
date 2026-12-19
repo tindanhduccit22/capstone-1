@@ -25,11 +25,39 @@ from app.services.conversation.query_normalizer import (
     normalize_query_course_codes,
 )
 from app.services.conversation.query_router import SOURCE_MYSQL, SOURCE_QDRANT
+from app.services.domain.course_source_manifest import (
+    get_sources_for_course,
+    load_course_manifest_safe,
+)
 from app.services.infrastructure import mysql_client
 
 # Ngưỡng điểm tương đồng tối thiểu (Cosine similarity) khi tìm kiếm ngữ nghĩa trên Qdrant.
 # Các kết quả dưới ngưỡng này bị loại để đảm bảo tiêu chí "đủ thông tin" (Sufficient information?).
 DEFAULT_COURSE_SCORE_THRESHOLD = 0.40
+
+
+def _attach_course_sources(courses: list[dict]) -> list[dict]:
+    """
+    Gắn metadata nguồn tài liệu xác thực từ Course source manifest vào từng bản ghi môn học.
+    - Nếu không có manifest hợp lệ (trả về None), gắn danh sách rỗng để fallback an toàn.
+    - Chỉ đọc manifest một lần cho mỗi lượt truy vấn danh sách.
+    """
+    if not courses:
+        return courses
+
+    manifest = load_course_manifest_safe()
+    for course in courses:
+        if isinstance(course, dict):
+            course["sources"] = get_sources_for_course(course, manifest)
+    return courses
+
+
+def _attach_single_course_source(course: dict | None) -> dict | None:
+    """Gắn metadata nguồn tài liệu xác thực cho 1 bản ghi môn học (nếu tồn tại)."""
+    if course is None:
+        return None
+    _attach_course_sources([course])
+    return course
 
 
 # PHẦN 1: TRUY XUẤT DỮ LIỆU CÓ CẤU TRÚC TRỰC TIẾP TỪ MYSQL
@@ -44,7 +72,7 @@ def retrieve_course_by_code(course_code: str) -> dict | None:
     if not normalized_code:
         return None
 
-    return mysql_client.get_course_by_code(normalized_code)
+    return _attach_single_course_source(mysql_client.get_course_by_code(normalized_code))
 
 
 def retrieve_courses_by_codes(course_codes: list[str]) -> tuple[list[dict], list[str]]:
@@ -61,7 +89,7 @@ def retrieve_courses_by_codes(course_codes: list[str]) -> tuple[list[dict], list
     if not normalized_codes:
         return [], []
 
-    found_courses = mysql_client.get_courses_by_codes(normalized_codes)
+    found_courses = _attach_course_sources(mysql_client.get_courses_by_codes(normalized_codes))
     found_set = {course["course_code"] for course in found_courses}
     missing_codes = [code for code in normalized_codes if code not in found_set]
 
@@ -75,7 +103,7 @@ def retrieve_courses_by_name(course_name: str, limit: int = 5) -> list[dict]:
     if not isinstance(course_name, str) or not course_name.strip():
         return []
 
-    return mysql_client.search_courses_by_name(course_name.strip(), limit=limit)
+    return _attach_course_sources(mysql_client.search_courses_by_name(course_name.strip(), limit=limit))
 
 
 def retrieve_courses_by_filters(
@@ -89,12 +117,14 @@ def retrieve_courses_by_filters(
     Lọc danh sách môn học theo cấu trúc chương trình đào tạo trực tiếp từ MySQL.
     Giữ nguyên sự tách biệt giữa thông tin môn học và trạng thái bắt buộc/tự chọn theo từng ngành.
     """
-    return mysql_client.filter_courses(
-        major=major,
-        major_id=major_id,
-        cohort=cohort,
-        group_name=group_name,
-        is_elective=is_elective,
+    return _attach_course_sources(
+        mysql_client.filter_courses(
+            major=major,
+            major_id=major_id,
+            cohort=cohort,
+            group_name=group_name,
+            is_elective=is_elective,
+        )
     )
 
 
@@ -111,7 +141,7 @@ def retrieve_dependent_courses(course_code: str) -> dict:
             "missing_codes": [course_code] if course_code else [],
         }
 
-    course = mysql_client.get_course_by_code(normalized_code)
+    course = _attach_single_course_source(mysql_client.get_course_by_code(normalized_code))
     if not course:
         return {
             "course": None,
@@ -140,7 +170,7 @@ def retrieve_course_supervisors(course_code: str) -> dict:
             "missing_codes": [course_code] if course_code else [],
         }
 
-    course = mysql_client.get_course_by_code(normalized_code)
+    course = _attach_single_course_source(mysql_client.get_course_by_code(normalized_code))
     if not course:
         return {
             "course": None,
@@ -269,7 +299,7 @@ def retrieve_course_context(
             len(search_results.points),
             len(contexts),
         )
-        return contexts
+        return _attach_course_sources(contexts)
 
     except Exception:
         logger.exception("Course retrieval failed.")

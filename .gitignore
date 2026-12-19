@@ -65,3 +65,6 @@ course_data_chunked.jsonl
 /.ai/
 
 /import_preview/
+
+# Real local course source manifest (keep only .example.json in Git)
+/data/sources/course_source_manifest.json

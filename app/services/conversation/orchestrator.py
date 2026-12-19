@@ -42,6 +42,10 @@ from app.services.conversation.query_router import (
     route_query,
 )
 from app.services.conversation.query_schema import DOMAIN_LECTURER
+from app.services.domain.course_source_manifest import (
+    build_citation_footer,
+    format_course_citation_labels,
+)
 from app.services.modules.lecturer_service import (
     handle_lecturer_query,
     is_compare_lecturer_question,
@@ -132,7 +136,7 @@ def _format_same_group_answer(
         return f"Chưa có thông tin nhóm môn học cho môn {source_code} ({source_name})."
 
     sections = []
-    citations = [source_course["citation"]]
+    cited_courses = [source_course]
 
     for entry in curricula:
         group_name = entry["group_name"]
@@ -148,7 +152,7 @@ def _format_same_group_answer(
             c for c in siblings
             if c["course_code"] != source_code
         ]
-        citations.extend(c["citation"] for c in other_courses)
+        cited_courses.extend(other_courses)
 
         if not other_courses:
             text = (
@@ -173,10 +177,13 @@ def _format_same_group_answer(
             lines.append(f"{idx}. {item['course_code']} - {item['course_name']} ({item['credits']} {unit})")
         sections.append("\n".join(lines))
 
-    unique_citations = list(dict.fromkeys(c for c in citations if c))
-    label = "Sources" if is_en else "Nguồn dữ liệu"
     body = "\n\n".join(sections)
-    return f"{body}\n\n{label}: {', '.join(unique_citations)}"
+    labels = format_course_citation_labels(
+        cited_courses,
+        ["course_code", "course_name", "curricula", "group_name"],
+    )
+    footer = build_citation_footer(labels, language=language)
+    return f"{body}{footer}"
 
 
 def _handle_course_route(

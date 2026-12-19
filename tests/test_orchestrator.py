@@ -53,6 +53,15 @@ class TestConversationOrchestrator(unittest.TestCase):
                     "prerequisite_groups": [],
                     "source": SOURCE_MYSQL,
                     "citation": "MySQL:Course:CSW 480",
+                    "sources": [
+                        {
+                            "source_document_id": "cit-k13-curriculum-audit-excel",
+                            "source_name": "CIT Audit Report K13 (cit_audit_k13.xlsx)",
+                            "source_type": "curriculum_audit_excel",
+                            "source_url": None,
+                            "verified_fields": ["course_code", "course_name", "credits"],
+                        }
+                    ],
                 }
             ],
             "dependent_courses": [],
@@ -78,7 +87,7 @@ class TestConversationOrchestrator(unittest.TestCase):
         mock_lecturer_handler.assert_not_called()
         self.assertIn("CSW 480", answer)
         self.assertIn("2 tín chỉ", answer)
-        self.assertIn("MySQL:Course:CSW 480", answer)
+        self.assertIn("Nguồn tham khảo:\nCIT Audit Report K13 (cit_audit_k13.xlsx)", answer)
 
     @patch.object(orchestrator, "retrieve_course_data")
     @patch.object(orchestrator, "handle_lecturer_query")

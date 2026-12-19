@@ -74,6 +74,24 @@ class TestCourseAnswerGeneration(unittest.TestCase):
             ],
             "source": SOURCE_MYSQL,
             "citation": "MySQL:Course:CSW 480",
+            "sources": [
+                {
+                    "source_document_id": "cit-k13-curriculum-audit-excel",
+                    "source_name": "CIT Audit Report K13 (cit_audit_k13.xlsx)",
+                    "source_type": "curriculum_audit_excel",
+                    "source_url": None,
+                    "verified_fields": [
+                        "course_code",
+                        "course_name",
+                        "credits",
+                        "ielts_requirement",
+                        "curricula",
+                        "group_name",
+                        "is_elective",
+                        "prerequisite_groups",
+                    ],
+                }
+            ],
         }
 
         self.stat101 = {
@@ -93,6 +111,20 @@ class TestCourseAnswerGeneration(unittest.TestCase):
             ],
             "source": SOURCE_MYSQL,
             "citation": "MySQL:Course:STAT 101",
+            "sources": [
+                {
+                    "source_document_id": "cit-k13-curriculum-audit-excel",
+                    "source_name": "CIT Audit Report K13 (cit_audit_k13.xlsx)",
+                    "source_type": "curriculum_audit_excel",
+                    "source_url": None,
+                    "verified_fields": [
+                        "course_code",
+                        "course_name",
+                        "credits",
+                        "prerequisite_groups",
+                    ],
+                }
+            ],
         }
 
     def test_course_credits_and_prerequisites_and_or_with_citation(self):
@@ -112,7 +144,7 @@ class TestCourseAnswerGeneration(unittest.TestCase):
         )
         self.assertIn("CSW 480", ans_credits)
         self.assertIn("2 tín chỉ", ans_credits)
-        self.assertIn("MySQL:Course:CSW 480", ans_credits)
+        self.assertIn("Nguồn tham khảo:\nCIT Audit Report K13 (cit_audit_k13.xlsx)", ans_credits)
 
         # 2. Hỏi tiên quyết AND (CSW 480)
         ans_and = course_answer_generator.format_course_answer(
@@ -135,7 +167,7 @@ class TestCourseAnswerGeneration(unittest.TestCase):
             retrieval_or, {"intent": "course_prerequisites", "language": "en", "resolved_entities": {}}
         )
         self.assertIn("MATH 103 OR MATH 111", ans_or)
-        self.assertIn("Sources: MySQL:Course:STAT 101", ans_or)
+        self.assertIn("Sources:\nCIT Audit Report K13 (cit_audit_k13.xlsx)", ans_or)
 
     def test_unknown_course_and_ambiguous_course_name(self):
         # Mã môn không tồn tại
@@ -191,7 +223,7 @@ class TestCourseAnswerGeneration(unittest.TestCase):
         mock_create.assert_not_called()
         self.assertIn("chưa tìm thấy", fallback_text.lower())
 
-        # Khi có chunk đạt ngưỡng -> stream LLM và gắn nguồn Qdrant ở cuối
+        # Khi có chunk đạt ngưỡng -> stream LLM và gắn nguồn đã xác thực từ manifest ở cuối
         mock_create.return_value = _FakeStreamContext(["Có môn ", "CSW 330 - Trí tuệ nhân tạo."])
         hit_res = {
             "source": SOURCE_QDRANT,
@@ -202,6 +234,15 @@ class TestCourseAnswerGeneration(unittest.TestCase):
                     "course_code": "CSW 330",
                     "course_name": "Trí tuệ nhân tạo",
                     "content": "Môn Trí tuệ nhân tạo có mã CSW 330.",
+                    "sources": [
+                        {
+                            "source_document_id": "cit-k13-curriculum-audit-excel",
+                            "source_name": "CIT Audit Report K13 (cit_audit_k13.xlsx)",
+                            "source_type": "curriculum_audit_excel",
+                            "source_url": None,
+                            "verified_fields": ["course_code", "course_name", "credits"],
+                        }
+                    ],
                 }
             ],
             "citations": ["Qdrant:course:CSW 330_chunk_0 (score=0.82)"],
@@ -213,7 +254,7 @@ class TestCourseAnswerGeneration(unittest.TestCase):
         )
         mock_create.assert_called_once()
         self.assertIn("CSW 330 - Trí tuệ nhân tạo.", streamed)
-        self.assertIn("Qdrant:course:CSW 330_chunk_0 (score=0.82)", streamed)
+        self.assertIn("Nguồn tham khảo:\nCIT Audit Report K13 (cit_audit_k13.xlsx)", streamed)
 
 
 class TestCrossModuleOutOfScopeAndLecturerPreservation(unittest.TestCase):

@@ -6,7 +6,7 @@
     "expected_route": "course",
     "expected_source": "mysql",
     "expected_codes": ["CSW 480"],
-    "must_contain": ["CSW 480", "2 tín chỉ", "MySQL:Course:CSW 480"],
+    "must_contain": ["CSW 480", "2 tín chỉ", "Nguồn tham khảo:", "CIT Audit Report K13 (cit_audit_k13.xlsx)"],
     "must_not_contain": []
   },
   {
@@ -66,7 +66,7 @@
     "expected_route": "course",
     "expected_source": "mysql",
     "expected_codes": ["CSW 480"],
-    "must_contain": ["CSW 480", "2 credits", "Sources:"],
+    "must_contain": ["CSW 480", "2 credits", "Sources:", "CIT Audit Report K13 (cit_audit_k13.xlsx)"],
     "must_not_contain": []
   },
   {

@@ -32,6 +32,7 @@ from sqlalchemy import create_engine, text
 from app.services import chat_service, chat_state
 from app.services.conversation.query_analyzer import analyze_query, analyze_query_offline
 from app.services.conversation.query_router import route_query
+from app.services.domain import course_source_manifest
 from app.services.infrastructure import mysql_client
 from app.services.retrieval import course_retriever, lecturer_retriever
 
@@ -191,7 +192,12 @@ def compute_retrieval_metrics(retrieved_codes: list[str], expected_codes: list[s
 
 # 3. CHẠY BENCHMARK & TỔNG HỢP BÁO CÁO
 
-def run_benchmark(dataset_path: Path, init_sql_path: Path, mode: str = "offline") -> dict:
+def run_benchmark(
+    dataset_path: Path,
+    init_sql_path: Path,
+    mode: str = "offline",
+    course_manifest_path: Path | None = None,
+) -> dict:
     """Chạy toàn bộ bộ câu hỏi chuẩn và tổng hợp số liệu đánh giá."""
     cases = json.loads(dataset_path.read_text(encoding="utf-8"))
 
@@ -218,6 +224,14 @@ def run_benchmark(dataset_path: Path, init_sql_path: Path, mode: str = "offline"
                 side_effect=make_offline_qdrant_scroll(lecturer_points),
             ),
         ]
+        if course_manifest_path is not None:
+            patches.append(
+                patch.object(
+                    course_source_manifest,
+                    "DEFAULT_COURSE_MANIFEST_PATH",
+                    course_manifest_path,
+                )
+            )
         for p in patches:
             p.start()
 
@@ -384,6 +398,7 @@ def main():
     parser.add_argument("--mode", choices=["offline", "live"], default="offline")
     parser.add_argument("--dataset", default="tests/benchmark_dataset.json")
     parser.add_argument("--init-sql", default="data/init.sql")
+    parser.add_argument("--course-manifest", default="", help="Đường dẫn file course_source_manifest.json (tùy chọn).")
     parser.add_argument("--out", default="", help="Đường dẫn file JSON lưu kết quả (tùy chọn).")
     args = parser.parse_args()
 
@@ -391,6 +406,7 @@ def main():
         dataset_path=Path(args.dataset),
         init_sql_path=Path(args.init_sql),
         mode=args.mode,
+        course_manifest_path=Path(args.course_manifest) if args.course_manifest else None,
     )
 
     print("===================================================================")

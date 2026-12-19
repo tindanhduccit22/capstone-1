@@ -21,6 +21,10 @@ from app.services.domain.course_rules import (
     interpret_curriculum,
     interpret_prerequisites,
 )
+from app.services.domain.course_source_manifest import (
+    build_citation_footer,
+    format_course_citation_labels,
+)
 
 
 # PROMPT CHO TÌM KIẾM NGỮ NGHĨA MÔN HỌC (TIẾNG VIỆT & TIẾNG ANH)
@@ -52,16 +56,45 @@ Strict rules:
 """
 
 
-# HÀM PHỤ ĐÍNH KÈM TRÍCH DẪN NGUỒN (CITATION)
+# HÀM PHỤ ĐÍNH KÈM TRÍCH DẪN NGUỒN ĐÃ XÁC THỰC TỪ MANIFEST (PROVENANCE CITATION)
 
-def _append_citations(text: str, citations: list[str], language: str) -> str:
-    """Gắn danh sách nguồn dữ liệu đã dùng vào cuối câu trả lời để kiểm chứng."""
-    unique_citations = list(dict.fromkeys(c for c in (citations or []) if c))
-    if not unique_citations:
-        return text
+def _requested_fields_for_intent(intent: str, strategy: str | None = None) -> list[str]:
+    """
+    Ánh xạ intent / chiến lược truy xuất sang đúng tập trường dữ liệu thực tế
+    được dùng để tạo câu trả lời, nhằm đối chiếu `verified_fields` trong manifest.
+    """
+    if strategy == "dependent_courses" or intent in ("course_prerequisites", "course_relationship"):
+        return ["course_code", "course_name", "prerequisite_groups"]
+    if strategy == "metadata_filter" or intent in (
+        "course_curriculum_group",
+        "course_curriculum",
+        "course_elective_status",
+    ):
+        return ["course_code", "course_name", "curricula", "group_name", "is_elective"]
+    if strategy == "course_name":
+        return ["course_code", "course_name", "credits"]
+    if strategy == "semantic_search" or intent == "course_search":
+        return ["course_code", "course_name"]
+    if intent == "course_credits":
+        return ["course_code", "course_name", "credits"]
+    if intent == "course_ielts":
+        return ["course_code", "course_name", "ielts_requirement"]
+    return ["course_code", "course_name", "credits", "curricula", "prerequisite_groups"]
 
-    label = "Sources" if language == "en" else "Nguồn dữ liệu"
-    return f"{text}\n\n{label}: {', '.join(unique_citations)}"
+
+def _append_course_citations(
+    text: str,
+    courses: list[dict],
+    requested_fields: list[str],
+    language: str,
+) -> str:
+    """
+    Gắn chân trang trích dẫn đã qua kiểm chứng manifest (giống cơ chế Lecturer).
+    Nếu không có nguồn hợp lệ hoặc manifest bị thiếu -> giữ nguyên văn bản (fallback an toàn, không bịa nguồn).
+    """
+    labels = format_course_citation_labels(courses, requested_fields)
+    footer = build_citation_footer(labels, language=language)
+    return f"{text}{footer}"
 
 
 # PHẦN 1: ĐỊNH DẠNG CÂU TRẢ LỜI XÁC ĐỊNH CHO DỮ LIỆU MÔN HỌC TỪ MYSQL
@@ -181,6 +214,7 @@ def format_course_answer(retrieval_result: dict, decision: dict) -> str:
     Sinh câu trả lời hoàn chỉnh từ kết quả truy xuất MySQL của Phase 4 (`retrieve_course_data`).
     Xử lý đủ các tình huống: không tìm thấy, tên môn mơ hồ, quan hệ ngược, lọc CTĐT, 1 hoặc nhiều môn.
     """
+    intent = decision.get("intent") or "course_info"
     language = decision.get("language") or "vi"
     is_en = language == "en"
 
@@ -190,7 +224,7 @@ def format_course_answer(retrieval_result: dict, decision: dict) -> str:
     courses = retrieval_result.get("courses") or []
     dependents = retrieval_result.get("dependent_courses") or []
     missing_codes = retrieval_result.get("missing_codes") or []
-    citations = retrieval_result.get("citations") or []
+    requested_fields = _requested_fields_for_intent(intent, strategy=strategy)
 
     # Trường hợp 1: Không tìm thấy môn học nào trong MySQL
     if not found:
@@ -221,7 +255,12 @@ def format_course_answer(retrieval_result: dict, decision: dict) -> str:
                 f"{idx}. {course['course_code']} - {course['course_name']} ({course['credits']} "
                 f"{'credits' if is_en else 'tín chỉ'})"
             )
-        return _append_citations("\n".join(lines), citations, language)
+        return _append_course_citations(
+            "\n".join(lines),
+            courses,
+            ["course_code", "course_name", "credits"],
+            language,
+        )
 
     # Trường hợp 3: Câu hỏi quan hệ ngược ("Môn CSE 201 mở khóa những môn nào?")
     if strategy == "dependent_courses":
@@ -235,7 +274,7 @@ def format_course_answer(retrieval_result: dict, decision: dict) -> str:
                 if is_en
                 else f"Trong dữ liệu K13, không có môn học nào yêu cầu học {code} ({name}) trước."
             )
-            return _append_citations(text, citations, language)
+            return _append_course_citations(text, courses, requested_fields, language)
 
         header = (
             f"There are {len(dependents)} courses that require {code} ({name}):"
@@ -248,7 +287,7 @@ def format_course_answer(retrieval_result: dict, decision: dict) -> str:
                 f"{idx}. {dep['course_code']} - {dep['course_name']} ({dep['credits']} "
                 f"{'credits' if is_en else 'tín chỉ'})"
             )
-        return _append_citations("\n".join(lines), citations, language)
+        return _append_course_citations("\n".join(lines), courses, requested_fields, language)
 
     # Trường hợp 4: Lọc danh sách môn theo ngành / khóa / nhóm / tự chọn
     if strategy == "metadata_filter":
@@ -265,7 +304,7 @@ def format_course_answer(retrieval_result: dict, decision: dict) -> str:
                 f"{idx}. {course['course_code']} - {course['course_name']} "
                 f"({course['credits']} {'credits' if is_en else 'tín chỉ'}){group_note}"
             )
-        return _append_citations("\n".join(lines), citations, language)
+        return _append_course_citations("\n".join(lines), courses, requested_fields, language)
 
     # Trường hợp 5: Chi tiết 1 hoặc nhiều môn cụ thể (từ exact_code hoặc course_name khớp 1 môn)
     blocks = [_format_single_course_detail(course, decision) for course in courses]
@@ -280,7 +319,7 @@ def format_course_answer(retrieval_result: dict, decision: dict) -> str:
         )
         blocks.append(note)
 
-    return _append_citations("\n\n".join(blocks), citations, language)
+    return _append_course_citations("\n\n".join(blocks), courses, requested_fields, language)
 
 
 # PHẦN 2: STREAM CÂU TRẢ LỜI MÔN HỌC (MYSQL XÁC ĐỊNH HOẶC QDRANT + LLM)
@@ -318,7 +357,7 @@ def stream_course_answer(
 
     # Nhánh Qdrant: kiểm tra tiêu chí đủ thông tin trước khi gọi LLM
     courses = retrieval_result.get("courses") or []
-    citations = retrieval_result.get("citations") or []
+    intent = decision.get("intent") or "course_search"
 
     if not courses:
         if is_en:
@@ -357,11 +396,12 @@ def stream_course_answer(
             if delta:
                 yield delta
 
-    # Đính kèm nguồn trích dẫn Qdrant ở cuối luồng stream
-    unique_citations = list(dict.fromkeys(c for c in citations if c))
-    if unique_citations:
-        label = "Sources" if is_en else "Nguồn dữ liệu"
-        yield f"\n\n{label}: {', '.join(unique_citations)}"
+    # Đính kèm chân trang trích dẫn đã xác thực manifest ở cuối luồng stream (nếu có)
+    requested_fields = _requested_fields_for_intent(intent, strategy="semantic_search")
+    labels = format_course_citation_labels(courses, requested_fields)
+    footer = build_citation_footer(labels, language=language)
+    if footer:
+        yield footer
 
 
 # PHẦN 3: CÂU TRẢ LỜI CROSS-MODULE (GIẢNG VIÊN <-> MÔN HỌC / ĐỒ ÁN)
@@ -395,9 +435,9 @@ def format_cross_module_answer(
 
     code = course["course_code"]
     name = course["course_name"]
-    citations = [course["citation"]] + [item["citation"] for item in supervisors]
 
     # 2. Môn học có thật nhưng không có dữ liệu phân công trong bảng Project / LecturerProject
+    # Chỉ khẳng định thông tin môn học tồn tại trong CTĐT K13 -> trích dẫn nguồn Course đã xác thực
     if not supervisors:
         text = (
             f"Course {code} ({name}) exists in the K13 curriculum, but the current database "
@@ -408,9 +448,13 @@ def format_cross_module_answer(
             "chỉ ghi nhận danh sách giảng viên hướng dẫn cho các môn đồ án/thực tập "
             "và chưa có dữ liệu phân công giảng dạy cho môn học này."
         )
-        return _append_citations(text, citations, language)
+        return _append_course_citations(
+            text, [course], ["course_code", "course_name", "curricula"], language
+        )
 
     # 3. Hỏi kiểm tra đích danh 1 giảng viên có hướng dẫn môn đồ án này không
+    # Lưu ý: danh sách phân công hướng dẫn đồ án nằm trong bảng Project/LecturerProject
+    # chứ không nằm trong file cit_audit_k13.xlsx, nên không gán nhầm nguồn Course manifest.
     if lecturer_name:
         target = normalize_text(lecturer_name)
         matched = [
@@ -422,24 +466,22 @@ def format_cross_module_answer(
         if matched:
             lec = matched[0]
             email_text = f" (Email: {lec['email']})" if lec.get("email") else ""
-            text = (
+            return (
                 f"Yes. According to the CIT project data, lecturer {lec['lecturer_name']}{email_text} "
                 f"supervises {code} ({name})."
                 if is_en
                 else f"Có. Theo dữ liệu đồ án khoa CIT, giảng viên {lec['lecturer_name']}{email_text} "
                 f"có tham gia hướng dẫn môn {code} ({name})."
             )
-            return _append_citations(text, [course["citation"], lec["citation"]], language)
 
         # Giảng viên không nằm trong danh sách hướng dẫn của môn đồ án này
-        text = (
+        return (
             f"No. According to the current CIT project data, lecturer {lecturer_name} is not listed "
             f"among the {len(supervisors)} supervisors for {code} ({name})."
             if is_en
             else f"Không. Theo dữ liệu đồ án khoa CIT hiện có, giảng viên {lecturer_name} không nằm trong "
             f"danh sách {len(supervisors)} giảng viên hướng dẫn môn {code} ({name})."
         )
-        return _append_citations(text, citations, language)
 
     # 4. Hỏi danh sách tất cả giảng viên hướng dẫn môn đồ án này
     header = (
@@ -452,7 +494,7 @@ def format_cross_module_answer(
         email_part = f" - {lec['email']}" if lec.get("email") else ""
         lines.append(f"{idx}. {lec['lecturer_name']}{email_part}")
 
-    return _append_citations("\n".join(lines), citations, language)
+    return "\n".join(lines)
 
 
 def stream_cross_module_answer(
